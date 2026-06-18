@@ -20,8 +20,11 @@
           },
           "reviewed": {
             "type": "boolean",
-            "const": true,
-            "description": "Must be true — the file was actually inspected, not assumed"
+            "description": "True only when a real probe produced data. False when probing failed — never claim a file was reviewed without a real probe."
+          },
+          "probe_failed": {
+            "type": "boolean",
+            "description": "True when the probe raised or produced no technical data. Lets downstream code distinguish 'reviewed and empty' from 'review failed'."
           },
           "technical_probe": {
             "type": "object",
