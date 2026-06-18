@@ -471,6 +471,62 @@ class TestToolRegistry:
         assert reg.get("discovered") is not None
         assert reg.find_by_capability("discover")[0].name == "discovered"
 
+    def test_broken_module_does_not_hide_later_tools(self, tmp_path, monkeypatch):
+        """A module that raises at import time must not abort discovery.
+
+        Regression for issue #1: one broken tool module silently hid every
+        tool that sorted after it in walk order. Discovery must isolate the
+        failure, keep registering the rest, and surface the error.
+        """
+        package_dir = tmp_path / "isolated_tools"
+        package_dir.mkdir()
+        (package_dir / "__init__.py").write_text("", encoding="utf-8")
+        # Sorts first in walk order; raises at import time.
+        (package_dir / "a_broken_tool.py").write_text(
+            "raise RuntimeError('optional SDK not installed')\n",
+            encoding="utf-8",
+        )
+        # Sorts after the broken module; must still be discovered.
+        (package_dir / "z_good_tool.py").write_text(
+            "\n".join(
+                [
+                    "from tools.base_tool import BaseTool, ToolResult, ToolTier",
+                    "",
+                    "class GoodTool(BaseTool):",
+                    "    name = 'survivor'",
+                    "    tier = ToolTier.CORE",
+                    "    capabilities = ['discover']",
+                    "    dependencies = []",
+                    "",
+                    "    def execute(self, inputs):",
+                    "        return ToolResult(success=True, data=inputs)",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        monkeypatch.syspath_prepend(str(tmp_path))
+        importlib.invalidate_caches()
+
+        reg = ToolRegistry()
+        discovered = reg.discover("isolated_tools")
+
+        # The tool after the broken module is still registered.
+        assert discovered == ["survivor"]
+        assert reg.get("survivor") is not None
+
+        # The failure was recorded, not swallowed.
+        errors = reg.discovery_errors()
+        assert len(errors) == 1
+        module_name, error = errors[0]
+        assert module_name.endswith("a_broken_tool")
+        assert "RuntimeError" in error
+
+        # And surfaced in the preflight summary's runtime_warnings.
+        warnings = reg.provider_menu_summary()["runtime_warnings"]
+        assert any("a_broken_tool" in w for w in warnings)
+
 
 # ---- CostTracker ----
 
