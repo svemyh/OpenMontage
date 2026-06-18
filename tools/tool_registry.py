@@ -58,6 +58,10 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, BaseTool] = {}
         self._discovered_packages: set[str] = set()
+        # (module_name, error_summary) for modules that failed to import or
+        # register during discover(). Surfaced in provider_menu_summary() so a
+        # single broken module doesn't silently hide every tool after it.
+        self._discovery_errors: list[tuple[str, str]] = []
 
     def register(self, tool: BaseTool) -> None:
         """Register a tool instance."""
@@ -69,6 +73,7 @@ class ToolRegistry:
         """Clear registered tools and discovery state."""
         self._tools.clear()
         self._discovered_packages.clear()
+        self._discovery_errors.clear()
 
     def register_module(self, module: ModuleType) -> list[str]:
         """Register all concrete BaseTool subclasses defined in a module."""
@@ -114,8 +119,17 @@ class ToolRegistry:
         for module_info in pkgutil.walk_packages(package_paths, f"{package.__name__}."):
             if module_info.name.endswith(".base_tool") or module_info.name.endswith(".tool_registry"):
                 continue
-            module = importlib.import_module(module_info.name)
-            discovered.extend(self.register_module(module))
+            # Isolate each module: a broken tool module (unguarded optional-SDK
+            # import, bad top-level import, syntax error, or a tool whose
+            # __init__ raises) must not abort discovery and silently hide every
+            # tool that sorts after it. Record the failure and keep going.
+            try:
+                module = importlib.import_module(module_info.name)
+                discovered.extend(self.register_module(module))
+            except Exception as exc:  # noqa: BLE001 — isolate any import-time failure
+                self._discovery_errors.append(
+                    (module_info.name, f"{type(exc).__name__}: {exc}")
+                )
 
         self._discovered_packages.add(package_name)
         return discovered
@@ -124,6 +138,10 @@ class ToolRegistry:
         """Load tool modules once before reporting capabilities."""
         if package_name not in self._discovered_packages:
             self.discover(package_name)
+
+    def discovery_errors(self) -> list[tuple[str, str]]:
+        """Return (module_name, error) pairs for modules that failed discovery."""
+        return list(self._discovery_errors)
 
     def get(self, name: str) -> Optional[BaseTool]:
         """Get a tool by name."""
@@ -339,6 +357,12 @@ class ToolRegistry:
         # they're the signal the runtime-selection contract depends on.
         comp_runtimes: dict[str, bool] = {}
         runtime_warnings: list[str] = []
+        # Per-module discovery failures: these are silent-availability bugs — a
+        # tool module that failed to import never reaches the registry, so it
+        # would otherwise look "unavailable" with no explanation. Surface them
+        # verbatim so the agent reports "tool X failed to import" instead.
+        for module_name, error in self._discovery_errors:
+            runtime_warnings.append(f"discovery: {module_name} failed to import: {error}")
         vc = self._tools.get("video_compose")
         if vc is not None:
             info = vc.get_info()
