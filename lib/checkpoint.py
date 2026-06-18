@@ -58,7 +58,7 @@ def get_pipeline_stages(pipeline_type: str | None) -> list[str]:
     nondeterministic ordering. The fallback now uses a stable list.
     """
     if pipeline_type is None:
-        # Deterministic canonical fallback — sorted to ensure stable ordering
+        # Deterministic canonical fallback in STAGES' hand-authored order.
         import logging
         logging.getLogger(__name__).warning(
             "get_pipeline_stages called without pipeline_type — "
@@ -66,13 +66,15 @@ def get_pipeline_stages(pipeline_type: str | None) -> list[str]:
         )
         return list(STAGES)
 
+    from lib.pipeline_loader import load_pipeline, get_stage_order
     try:
-        from lib.pipeline_loader import load_pipeline, get_stage_order
         manifest = load_pipeline(pipeline_type)
-        return get_stage_order(manifest)
-    except (FileNotFoundError, Exception):
-        # Graceful fallback: return all known stages in canonical order
+    except FileNotFoundError:
+        # Only a missing manifest is a legitimate fallback case. Schema
+        # validation errors, malformed YAML, and other bugs must surface
+        # rather than silently degrade to the generic stage list.
         return list(STAGES)
+    return get_stage_order(manifest)
 
 CHECKPOINT_SCHEMA_PATH = (
     Path(__file__).resolve().parent.parent
