@@ -119,7 +119,13 @@ def assert_alignment(
             f"steps overflow scene: cursor ends at {end_vt:.2f}s but scene_end is {scene_end:.2f}s "
             f"(overflow {cursor - scene_duration:.2f}s)"
         )
-    if cursor < scene_duration - 5.0:
+    # Underfill check. A fixed 5.0s slack silently no-ops for scenes <= 5s
+    # (scene_duration - 5.0 <= 0, and cursor is non-negative), disabling the
+    # guard exactly where short fast-cut scenes are most likely to leave a
+    # frozen last step. Scale the slack with scene length, with a 1.0s floor so
+    # the guard still fires on short scenes.
+    underfill_slack = max(scene_duration * 0.15, 1.0)
+    if cursor < scene_duration - underfill_slack:
         errors.append(
             f"steps underfill scene by {scene_duration - cursor:.2f}s — last visible step holds "
             f"frozen from {end_vt:.2f}s to {scene_end:.2f}s. Add a closer pause."
