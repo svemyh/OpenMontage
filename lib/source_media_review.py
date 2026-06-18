@@ -167,12 +167,15 @@ def _probe_image(path: Path) -> dict[str, Any]:
 
     try:
         from PIL import Image
-        img = Image.open(path)
-        w, h = img.size
+        # Close the PIL handle to avoid leaking file handles on Windows
+        # (matches the pattern in lib/clip_embedder.py).
+        with Image.open(path) as img:
+            w, h = img.size
+            img_format = img.format
         result["technical_probe"] = {
             "resolution": f"{w}x{h}",
             "file_size_bytes": path.stat().st_size,
-            "codec": img.format or "unknown",
+            "codec": img_format or "unknown",
         }
         if w < 640 or h < 480:
             result["quality_risks"].append(f"Low resolution ({w}x{h}) — may need upscaling")
@@ -251,12 +254,6 @@ def review_source_media(
             logger.warning("File does not exist: %s", file_path)
             continue
 
-        entry: dict[str, Any] = {
-            "path": str(file_path),
-            "media_type": media_type,
-            "reviewed": True,
-        }
-
         # Probe based on media type
         if media_type == "video":
             probe_data = _probe_video(file_path, tool_registry)
@@ -265,7 +262,20 @@ def review_source_media(
         else:
             probe_data = _probe_image(file_path)
 
-        entry["technical_probe"] = probe_data.get("technical_probe", {})
+        technical_probe = probe_data.get("technical_probe", {})
+        # Only claim the file was reviewed when a real probe produced data.
+        # The module contract forbids reporting reviewed=True without a probe.
+        probe_succeeded = bool(technical_probe)
+
+        entry: dict[str, Any] = {
+            "path": str(file_path),
+            "media_type": media_type,
+            "reviewed": probe_succeeded,
+        }
+        if not probe_succeeded:
+            entry["probe_failed"] = True
+
+        entry["technical_probe"] = technical_probe
         entry["quality_risks"] = probe_data.get("quality_risks", [])
         entry["representative_frames"] = probe_data.get("representative_frames", [])
 
