@@ -477,6 +477,7 @@ class TestToolRegistry:
 class TestCostTracker:
     def test_estimate_reserve_reconcile(self):
         tracker = CostTracker(budget_total_usd=10.0, mode=BudgetMode.OBSERVE)
+        tracker.approve_tool("image_selector")
         entry_id = tracker.estimate("image_selector", "generate", 0.05)
         tracker.reserve(entry_id)
         assert tracker.budget_reserved_usd == 0.05
@@ -498,12 +499,48 @@ class TestCostTracker:
     def test_persistence(self, tmp_path):
         log_path = tmp_path / "cost_log.json"
         t1 = CostTracker(budget_total_usd=10.0, mode=BudgetMode.OBSERVE, cost_log_path=log_path)
+        t1.approve_tool("tool")
         eid = t1.estimate("tool", "op", 0.10)
         t1.reserve(eid)
         t1.reconcile(eid, 0.08)
 
         t2 = CostTracker(cost_log_path=log_path)
         assert t2.budget_spent_usd == 0.08
+
+    def test_observe_mode_still_requires_new_paid_tool_approval(self):
+        # OBSERVE controls budget-cap enforcement, not consent: a brand-new
+        # paid tool must still be approved (regression for issue #4).
+        tracker = CostTracker(mode=BudgetMode.OBSERVE)
+        eid = tracker.estimate("brand_new_provider", "op", 0.01)
+        with pytest.raises(ApprovalRequiredError):
+            tracker.reserve(eid)
+        tracker.approve_tool("brand_new_provider")
+        tracker.reserve(eid)  # no longer raises once approved
+
+    def test_warn_mode_overrun_is_signalled(self):
+        # WARN must not silently reserve over budget — it flags the entry and
+        # surfaces it in the cost snapshot (regression for issue #4).
+        tracker = CostTracker(
+            budget_total_usd=1.0,
+            mode=BudgetMode.WARN,
+            single_action_approval_usd=10.0,
+        )
+        tracker.approve_tool("expensive")
+        eid = tracker.estimate("expensive", "op", 5.0)
+        tracker.reserve(eid)  # WARN does not block
+        assert tracker.cost_snapshot()["budget_warning"] is True
+
+    def test_approved_tools_persist_across_resume(self, tmp_path):
+        # Resuming from an existing cost_log.json must not re-prompt for tools
+        # already approved (regression for issue #4).
+        log_path = tmp_path / "cost_log.json"
+        t1 = CostTracker(budget_total_usd=10.0, mode=BudgetMode.WARN, cost_log_path=log_path)
+        t1.approve_tool("paid_tool")
+
+        t2 = CostTracker(cost_log_path=log_path, mode=BudgetMode.WARN)
+        eid = t2.estimate("paid_tool", "op", 0.10)
+        t2.reserve(eid)  # must not raise ApprovalRequiredError
+        assert t2.budget_reserved_usd == 0.10
 
     def test_reference_estimate_falls_back_when_scene_types_are_unclassified(self):
         tracker = CostTracker(mode=BudgetMode.OBSERVE)

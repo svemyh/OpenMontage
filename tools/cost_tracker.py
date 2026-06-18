@@ -10,6 +10,7 @@ Implements the budget governance rules from the spec:
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from lib.config_model import BudgetMode
+
+logger = logging.getLogger(__name__)
 
 
 class EntryStatus(str, Enum):
@@ -94,6 +97,7 @@ class CostTracker:
             "total_spent_usd": round(self.budget_spent_usd, 4),
             "total_reserved_usd": round(self.budget_reserved_usd, 4),
             "budget_remaining_usd": round(self.budget_remaining_usd, 4),
+            "budget_warning": any(e.get("budget_warning") for e in self.entries),
         }
 
     # ---- Core operations ----
@@ -123,9 +127,13 @@ class CostTracker:
         entry = self._find(entry_id)
         estimated = entry["estimated_usd"]
 
+        # Consent gates are orthogonal to budget mode: a new paid provider or a
+        # large single action still needs approval even in OBSERVE mode, which
+        # only controls budget-cap enforcement, not consent.
+
         # Check single-action approval threshold
         if estimated > self.single_action_approval_usd:
-            if self.mode != BudgetMode.OBSERVE:
+            if entry["tool"] not in self._approved_tools:
                 raise ApprovalRequiredError(
                     f"Action costs ${estimated:.2f}, exceeds "
                     f"single-action threshold ${self.single_action_approval_usd:.2f}"
@@ -134,10 +142,9 @@ class CostTracker:
         # Check new paid tool approval
         if self.require_approval_for_new_paid_tool and estimated > 0:
             if entry["tool"] not in self._approved_tools:
-                if self.mode != BudgetMode.OBSERVE:
-                    raise ApprovalRequiredError(
-                        f"First paid use of tool {entry['tool']!r} requires approval"
-                    )
+                raise ApprovalRequiredError(
+                    f"First paid use of tool {entry['tool']!r} requires approval"
+                )
 
         # Check budget
         if estimated > self.usable_budget_usd:
@@ -146,6 +153,15 @@ class CostTracker:
                     f"Reservation of ${estimated:.2f} exceeds usable budget "
                     f"${self.usable_budget_usd:.2f}"
                 )
+            # WARN/OBSERVE: don't block, but make the overrun detectable by the
+            # orchestrator instead of silently reserving over budget.
+            entry["budget_warning"] = True
+            logger.warning(
+                "Budget overrun: reserving $%.2f for %r exceeds usable budget $%.2f",
+                estimated,
+                entry["tool"],
+                self.usable_budget_usd,
+            )
 
         entry["status"] = EntryStatus.RESERVED.value
         entry["reserved_usd"] = estimated
@@ -155,6 +171,7 @@ class CostTracker:
     def approve_tool(self, tool: str) -> None:
         """Mark a tool as approved for paid operations."""
         self._approved_tools.add(tool)
+        self._save()
 
     def reconcile(self, entry_id: str, actual_usd: float, success: bool = True) -> None:
         """Reconcile actual spend after tool execution."""
@@ -487,6 +504,7 @@ class CostTracker:
             "budget_total_usd": self.budget_total_usd,
             "budget_reserved_usd": round(self.budget_reserved_usd, 4),
             "budget_spent_usd": round(self.budget_spent_usd, 4),
+            "approved_tools": sorted(self._approved_tools),
             "entries": self.entries,
         }
         self.cost_log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -498,6 +516,7 @@ class CostTracker:
             data = json.load(f)
         self.entries = data.get("entries", [])
         self.budget_total_usd = data.get("budget_total_usd", self.budget_total_usd)
+        self._approved_tools = set(data.get("approved_tools", []))
 
     # ---- Helpers ----
 
