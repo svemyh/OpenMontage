@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lib.ffmpeg_escape import escape_concat_path
 from tools.base_tool import (
     BaseTool,
     Determinism,
@@ -218,7 +219,7 @@ class VideoTrimmer(BaseTool):
             with open(list_path, "w", encoding="utf-8") as f:
                 for tf in temp_files:
                     # FFmpeg concat demuxer needs forward slashes and escaped quotes
-                    safe_path = str(tf.resolve()).replace("\\", "/")
+                    safe_path = escape_concat_path(tf.resolve())
                     f.write(f"file '{safe_path}'\n")
 
             cmd = [
