@@ -10,8 +10,12 @@ Scores are normalized 0-1. Higher is better.
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
+import logging
 import re
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -412,14 +416,23 @@ def score_provider(tool, task_context: dict[str, Any]) -> ProviderScore:
     # Control: from supports dict
     control = _compute_control(info.get("supports", {}))
 
-    # Cost efficiency
+    # Cost efficiency. A tool whose estimate_cost raises must NOT be treated as
+    # free — that would score it 1.0 (best cost-efficiency) and make a broken
+    # tool the cheapest-looking option, violating the budget-governance contract.
+    # On failure we floor cost_efficiency and log so the failure is visible.
     try:
         estimated_cost = tool.estimate_cost(task_context)
+        cost_efficiency = _compute_cost_efficiency(
+            estimated_cost, task_context.get("budget_remaining_usd")
+        )
     except Exception:
-        estimated_cost = 0.0
-    cost_efficiency = _compute_cost_efficiency(
-        estimated_cost, task_context.get("budget_remaining_usd")
-    )
+        logger.warning(
+            "estimate_cost failed for tool %r; scoring cost_efficiency as 0.0 "
+            "(an estimation failure must not look free)",
+            getattr(tool, "name", tool),
+            exc_info=True,
+        )
+        cost_efficiency = 0.0
 
     # Latency: uses measured p50 latency if available, else runtime class heuristic.
     measured_p50 = info.get("latency_p50_seconds")  # historical median
