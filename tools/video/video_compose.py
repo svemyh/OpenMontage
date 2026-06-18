@@ -188,11 +188,20 @@ class VideoCompose(BaseTool):
         cpu_cores=4, ram_mb=2048, vram_mb=0, disk_mb=5000, network_required=False
     )
 
-    # Remotion scene types that trigger React-based rendering
-    _REMOTION_COMPONENTS = [
-        "text_card", "stat_card", "callout", "comparison",
-        "progress", "chart", "bar_chart", "line_chart", "pie_chart", "kpi_grid",
-    ]
+    # Single source of truth for the Remotion `cut.type` values the Explainer
+    # composition dispatches on. Keep in sync with the SceneRenderer cases in
+    # remotion-composer/src/Explainer.tsx and the table in
+    # remotion-composer/SCENE_TYPES.md. Ordered to mirror that documentation.
+    _REMOTION_SCENE_TYPE_NAMES = (
+        "text_card", "stat_card", "callout", "comparison", "hero_title",
+        "terminal_scene", "screenshot_scene",
+        "bar_chart", "line_chart", "pie_chart", "kpi_grid", "progress_bar",
+        "anime_scene",
+    )
+
+    # Remotion scene types that trigger React-based rendering (surfaced to
+    # agents via get_info()["remotion_components"]).
+    _REMOTION_COMPONENTS = list(_REMOTION_SCENE_TYPE_NAMES)
 
     best_for = [
         "Final render for explainer and animation pipelines",
@@ -631,9 +640,7 @@ class VideoCompose(BaseTool):
                 except OSError:
                     pass
 
-    _REMOTION_SCENE_TYPES = {
-        "text_card", "stat_card", "callout", "comparison", "progress", "chart",
-    }
+    _REMOTION_SCENE_TYPES = frozenset(_REMOTION_SCENE_TYPE_NAMES)
 
     # Maps renderer_family (set at proposal stage) to Remotion composition ID.
     # Each family MUST map to a distinct composition — collapsing defeats visual grammar.
