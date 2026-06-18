@@ -14,10 +14,17 @@ from __future__ import annotations
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
+
+# Cap on concurrent per-file probes. Each probe is I/O-bound (ffprobe
+# subprocesses, frame sampling, transcription) so a small pool is enough
+# to overlap the waits without spawning an unbounded number of ffprobe
+# processes for a large input set.
+_MAX_PROBE_WORKERS = 4
 
 
 # Media type detection by extension
@@ -212,6 +219,70 @@ def _transcribe_if_available(
     return None
 
 
+def _review_one_file(
+    file_path: Path, tool_registry: Any
+) -> Optional[dict[str, Any]]:
+    """Probe a single source file and return its reviewed-file entry.
+
+    Returns None for files that should be skipped (unrecognized type or
+    missing on disk). This function touches no shared state, so it is safe
+    to run concurrently across distinct files.
+    """
+    media_type = detect_media_type(file_path)
+    if media_type is None:
+        logger.warning("Skipping unrecognized file type: %s", file_path)
+        return None
+
+    if not file_path.exists():
+        logger.warning("File does not exist: %s", file_path)
+        return None
+
+    entry: dict[str, Any] = {
+        "path": str(file_path),
+        "media_type": media_type,
+        "reviewed": True,
+    }
+
+    # Probe based on media type
+    if media_type == "video":
+        probe_data = _probe_video(file_path, tool_registry)
+    elif media_type == "audio":
+        probe_data = _probe_audio(file_path, tool_registry)
+    else:
+        probe_data = _probe_image(file_path)
+
+    entry["technical_probe"] = probe_data.get("technical_probe", {})
+    entry["quality_risks"] = probe_data.get("quality_risks", [])
+    entry["representative_frames"] = probe_data.get("representative_frames", [])
+
+    # Attempt transcription for audio/video
+    transcript = _transcribe_if_available(file_path, media_type, tool_registry)
+    if transcript:
+        entry["transcript_summary"] = transcript
+
+    # Build content summary
+    probe = entry["technical_probe"]
+    if media_type == "video":
+        dur = probe.get("duration_seconds", 0)
+        res = probe.get("resolution", "unknown")
+        has_audio = bool(probe.get("audio_codec"))
+        entry["content_summary"] = (
+            f"Video file: {dur:.1f}s at {res}, "
+            f"{'with' if has_audio else 'without'} audio"
+        )
+        entry["usable_for"] = _infer_video_usability(probe, transcript)
+    elif media_type == "audio":
+        dur = probe.get("duration_seconds", 0)
+        entry["content_summary"] = f"Audio file: {dur:.1f}s, {probe.get('audio_codec', 'unknown')}"
+        entry["usable_for"] = _infer_audio_usability(probe, transcript)
+    else:
+        res = probe.get("resolution", "unknown")
+        entry["content_summary"] = f"Image file: {res}"
+        entry["usable_for"] = ["visual asset", "reference image"]
+
+    return entry
+
+
 def review_source_media(
     files: list[Path],
     context: dict[str, Any],
@@ -241,65 +312,30 @@ def review_source_media(
     all_implications: list[str] = []
     summaries: list[str] = []
 
-    for file_path in files:
-        media_type = detect_media_type(file_path)
-        if media_type is None:
-            logger.warning("Skipping unrecognized file type: %s", file_path)
-            continue
-
-        if not file_path.exists():
-            logger.warning("File does not exist: %s", file_path)
-            continue
-
-        entry: dict[str, Any] = {
-            "path": str(file_path),
-            "media_type": media_type,
-            "reviewed": True,
-        }
-
-        # Probe based on media type
-        if media_type == "video":
-            probe_data = _probe_video(file_path, tool_registry)
-        elif media_type == "audio":
-            probe_data = _probe_audio(file_path, tool_registry)
-        else:
-            probe_data = _probe_image(file_path)
-
-        entry["technical_probe"] = probe_data.get("technical_probe", {})
-        entry["quality_risks"] = probe_data.get("quality_risks", [])
-        entry["representative_frames"] = probe_data.get("representative_frames", [])
-
-        # Attempt transcription for audio/video
-        transcript = _transcribe_if_available(file_path, media_type, tool_registry)
-        if transcript:
-            entry["transcript_summary"] = transcript
-
-        # Build content summary
-        probe = entry["technical_probe"]
-        if media_type == "video":
-            dur = probe.get("duration_seconds", 0)
-            res = probe.get("resolution", "unknown")
-            has_audio = bool(probe.get("audio_codec"))
-            entry["content_summary"] = (
-                f"Video file: {dur:.1f}s at {res}, "
-                f"{'with' if has_audio else 'without'} audio"
+    # Probe each file independently. The per-file work is I/O-bound and
+    # touches no cross-file shared state, so it fans out across a bounded
+    # thread pool. Results are reassembled in input order below so the
+    # artifact is deterministic regardless of probe completion order.
+    if files:
+        max_workers = min(_MAX_PROBE_WORKERS, len(files))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            entries = list(
+                executor.map(
+                    lambda fp: _review_one_file(fp, tool_registry), files
+                )
             )
-            entry["usable_for"] = _infer_video_usability(probe, transcript)
-        elif media_type == "audio":
-            dur = probe.get("duration_seconds", 0)
-            entry["content_summary"] = f"Audio file: {dur:.1f}s, {probe.get('audio_codec', 'unknown')}"
-            entry["usable_for"] = _infer_audio_usability(probe, transcript)
-        else:
-            res = probe.get("resolution", "unknown")
-            entry["content_summary"] = f"Image file: {res}"
-            entry["usable_for"] = ["visual asset", "reference image"]
+    else:
+        entries = []
 
-        summaries.append(f"{file_path.name}: {entry['content_summary']}")
-        reviewed_files.append(entry)
-
+    for entry in entries:
+        if entry is None:
+            continue
+        name = Path(entry["path"]).name
+        summaries.append(f"{name}: {entry['content_summary']}")
         # Derive planning implications from quality risks
         for risk in entry.get("quality_risks", []):
-            all_implications.append(f"Quality risk in {file_path.name}: {risk}")
+            all_implications.append(f"Quality risk in {name}: {risk}")
+        reviewed_files.append(entry)
 
     # Build overall summary
     if not reviewed_files:

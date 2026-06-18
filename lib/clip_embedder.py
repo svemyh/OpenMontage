@@ -23,6 +23,7 @@ That intelligence lives in the corpus manager and retrieval skills.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Iterable, Sequence, Union
 
@@ -37,19 +38,37 @@ _PROCESSOR = None
 _DEVICE: str = "cpu"
 _MODEL_ID = "openai/clip-vit-base-patch32"
 
+# Guards the lazy load so concurrent callers (e.g. a threaded corpus build
+# or parallel source-media review) cannot both pass the `_MODEL is None`
+# check and load the 350 MB weights twice or race on the globals.
+_LOAD_LOCK = threading.Lock()
+
 
 def _load() -> None:
-    """Load CLIP model and processor exactly once per process."""
+    """Load CLIP model and processor exactly once per process.
+
+    Thread-safe via double-checked locking: the fast path skips the lock
+    once the model is loaded, while the first concurrent callers serialize
+    on `_LOAD_LOCK` so the weights load exactly once.
+    """
     global _MODEL, _PROCESSOR, _DEVICE
     if _MODEL is not None:
         return
-    import torch  # type: ignore
-    from transformers import CLIPModel, CLIPProcessor  # type: ignore
+    with _LOAD_LOCK:
+        # Re-check inside the lock: another thread may have loaded the
+        # model while we were waiting to acquire it.
+        if _MODEL is not None:
+            return
+        import torch  # type: ignore
+        from transformers import CLIPModel, CLIPProcessor  # type: ignore
 
-    _DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-    _PROCESSOR = CLIPProcessor.from_pretrained(_MODEL_ID)
-    _MODEL = CLIPModel.from_pretrained(_MODEL_ID).to(_DEVICE)
-    _MODEL.eval()
+        _DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+        _PROCESSOR = CLIPProcessor.from_pretrained(_MODEL_ID)
+        model = CLIPModel.from_pretrained(_MODEL_ID).to(_DEVICE)
+        model.eval()
+        # Publish to the module global only after the model is fully
+        # initialised so other threads never observe a half-built model.
+        _MODEL = model
 
 
 def model_info() -> dict:
