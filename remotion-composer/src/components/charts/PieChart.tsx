@@ -5,6 +5,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { EmptyChart } from "./EmptyChart";
 
 interface PieDatum {
   label: string;
@@ -43,6 +44,22 @@ export const PieChart: React.FC<PieChartProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
+
+  // Guard empty input: with no slices the chart renders an empty (blank) frame.
+  if (!data?.length) {
+    console.warn(
+      "[PieChart] No data to plot — `data` is empty. Rendering placeholder."
+    );
+    return (
+      <EmptyChart
+        chartType="PieChart"
+        title={title}
+        fontFamily={fontFamily}
+        textColor={textColor}
+        backgroundColor={backgroundColor}
+      />
+    );
+  }
 
   const total = data.reduce((sum, d) => sum + d.value, 0) || 1;
 
