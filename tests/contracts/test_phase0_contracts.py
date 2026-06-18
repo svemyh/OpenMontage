@@ -9,6 +9,8 @@ pipeline manifests + stage director skills + meta skills.
 import importlib
 import json
 import sys
+
+import jsonschema
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -352,6 +354,39 @@ class TestCheckpoint:
         cp = read_checkpoint(tmp_path, "proj", "proposal")
         assert cp is not None
         assert "video_analysis_brief" in cp["artifacts"]
+
+
+class TestGetPipelineStages:
+    def test_loads_manifest_stage_order(self):
+        from lib.checkpoint import get_pipeline_stages
+
+        assert get_pipeline_stages("framework-smoke") == ["research", "script"]
+
+    def test_no_pipeline_type_uses_canonical_fallback(self):
+        from lib.checkpoint import get_pipeline_stages
+
+        assert get_pipeline_stages(None) == list(STAGES)
+
+    def test_missing_manifest_falls_back_to_canonical(self):
+        from lib.checkpoint import get_pipeline_stages
+
+        # An unknown pipeline name raises FileNotFoundError in the loader,
+        # which is the one legitimate fallback case.
+        assert get_pipeline_stages("does-not-exist") == list(STAGES)
+
+    def test_manifest_errors_propagate(self, monkeypatch):
+        """A malformed/schema-invalid manifest must surface, not silently
+        degrade to the generic stage list (issue #9)."""
+        import lib.pipeline_loader as pipeline_loader
+        from lib.checkpoint import get_pipeline_stages
+
+        def boom(name, *args, **kwargs):
+            raise jsonschema.ValidationError("malformed manifest")
+
+        monkeypatch.setattr(pipeline_loader, "load_pipeline", boom)
+
+        with pytest.raises(jsonschema.ValidationError):
+            get_pipeline_stages("framework-smoke")
 
 
 # ---- Pipeline manifests ----
