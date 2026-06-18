@@ -786,7 +786,12 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
       {/* Layer 1: Visual scenes */}
       {cuts.map((cut) => {
         const from = Math.round(cut.in_seconds * fps);
-        const duration = Math.round((cut.out_seconds - cut.in_seconds) * fps);
+        // Clamp to >= 1 frame: Remotion rejects zero/negative durations, which
+        // arise when out_seconds <= in_seconds (equal or bad JSON timestamps).
+        const duration = Math.max(
+          1,
+          Math.round((cut.out_seconds - cut.in_seconds) * fps)
+        );
 
         return (
           <Sequence key={cut.id} from={from} durationInFrames={duration}>
@@ -798,8 +803,10 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
       {/* Layer 2: Overlays (section titles, stat reveals, hero titles) */}
       {overlays?.map((overlay, i) => {
         const from = Math.round(overlay.in_seconds * fps);
-        const duration = Math.round(
-          (overlay.out_seconds - overlay.in_seconds) * fps
+        // Clamp to >= 1 frame for the same reason as the main scene loop.
+        const duration = Math.max(
+          1,
+          Math.round((overlay.out_seconds - overlay.in_seconds) * fps)
         );
 
         return (
