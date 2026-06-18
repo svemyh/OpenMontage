@@ -5,6 +5,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { EmptyChart } from "./EmptyChart";
 
 interface BarDatum {
   label: string;
@@ -42,6 +43,23 @@ export const BarChart: React.FC<BarChartProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
+
+  // Guard empty input: an empty array reaches here because `[]` is truthy at
+  // the dispatch site, and dividing by a zero bar count yields NaN geometry.
+  if (!data?.length) {
+    console.warn(
+      "[BarChart] No data to plot — `data` is empty. Rendering placeholder."
+    );
+    return (
+      <EmptyChart
+        chartType="BarChart"
+        title={title}
+        fontFamily={fontFamily}
+        textColor={textColor}
+        backgroundColor={backgroundColor}
+      />
+    );
+  }
 
   const maxValue = Math.max(...data.map((d) => d.value), 1);
 

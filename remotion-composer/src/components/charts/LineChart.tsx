@@ -5,6 +5,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { EmptyChart } from "./EmptyChart";
 
 interface DataPoint {
   x: number;
@@ -64,7 +65,25 @@ export const LineChart: React.FC<LineChartProps> = ({
   const chartHeight = chartBottom - chartTop;
 
   // Compute data bounds across all series
-  const allPoints = series.flatMap((s) => s.data);
+  const allPoints = (series ?? []).flatMap((s) => s.data ?? []);
+
+  // Guard empty input: Math.min/Math.max over [] yield ±Infinity, which would
+  // cascade into NaN SVG coordinates and a silently blank frame.
+  if (!series?.length || allPoints.length === 0) {
+    console.warn(
+      "[LineChart] No data to plot — `series` is empty or every series has empty `data`. Rendering placeholder."
+    );
+    return (
+      <EmptyChart
+        chartType="LineChart"
+        title={title}
+        fontFamily={fontFamily}
+        textColor={textColor}
+        backgroundColor={backgroundColor}
+      />
+    );
+  }
+
   const xMin = Math.min(...allPoints.map((p) => p.x));
   const xMax = Math.max(...allPoints.map((p) => p.x));
   const yMin = 0;

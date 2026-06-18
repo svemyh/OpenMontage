@@ -5,6 +5,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { EmptyChart } from "./EmptyChart";
 
 interface Metric {
   label: string;
@@ -46,6 +47,23 @@ export const KPIGrid: React.FC<KPIGridProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
+
+  // Guard empty input: with no metrics the grid math divides by zero, yielding
+  // NaN card geometry and a blank frame.
+  if (!metrics?.length) {
+    console.warn(
+      "[KPIGrid] No metrics to display — `metrics` is empty. Rendering placeholder."
+    );
+    return (
+      <EmptyChart
+        chartType="KPIGrid"
+        title={title}
+        fontFamily={fontFamily}
+        textColor={textColor}
+        backgroundColor={backgroundColor}
+      />
+    );
+  }
 
   const cols = Math.min(columns, metrics.length);
   const rows = Math.ceil(metrics.length / cols);
