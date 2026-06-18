@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lib.ffmpeg_escape import escape_drawtext
 from tools.base_tool import (
     BaseTool,
     Determinism,
@@ -157,7 +158,7 @@ class ShowcaseCard(BaseTool):
         ]
 
         # Title text at top
-        title_escaped = title.replace("'", "\\'").replace(":", "\\:")
+        title_escaped = escape_drawtext(title)
         filters.append(
             f"drawtext=text='{title_escaped}'"
             f":fontfile='{title_font}'"
@@ -169,7 +170,7 @@ class ShowcaseCard(BaseTool):
 
         # Subtitle text at bottom
         if subtitle:
-            sub_escaped = subtitle.replace("'", "\\'").replace(":", "\\:")
+            sub_escaped = escape_drawtext(subtitle)
             filters.append(
                 f"drawtext=text='{sub_escaped}'"
                 f":fontfile='segoeui.ttf'"
@@ -180,7 +181,7 @@ class ShowcaseCard(BaseTool):
 
         # Watermark centered on video
         if watermark:
-            wm_escaped = watermark.replace("'", "\\'").replace(":", "\\:")
+            wm_escaped = escape_drawtext(watermark)
             filters.append(
                 f"drawtext=text='{wm_escaped}'"
                 f":fontfile='segoeui.ttf'"

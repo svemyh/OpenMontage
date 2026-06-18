@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lib.ffmpeg_escape import escape_filter_path
 from tools.base_tool import (
     BaseTool,
     Determinism,
@@ -389,8 +390,8 @@ class RemotionCaptionBurn(BaseTool):
 
         tmp_srt.write_text("\n".join(srt_lines), encoding="utf-8")
 
-        # Escape path for FFmpeg subtitles filter (Windows colon issue)
-        srt_escaped = str(tmp_srt).replace("\\", "/").replace(":", "\\:")
+        # Escape path for FFmpeg subtitles filter (Windows colon + quotes)
+        srt_escaped = escape_filter_path(tmp_srt)
 
         cmd = [
             "ffmpeg", "-y",

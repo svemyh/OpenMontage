@@ -29,6 +29,11 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from lib.ffmpeg_escape import (
+    escape_concat_path,
+    escape_filter_path,
+    sanitize_force_style_value,
+)
 from tools.base_tool import (
     BaseTool,
     Determinism,
@@ -544,7 +549,7 @@ class VideoCompose(BaseTool):
             concat_path = temp_dir / "concat_list.txt"
             with open(concat_path, "w", encoding="utf-8") as f:
                 for seg in temp_segments:
-                    safe = str(seg.resolve()).replace("\\", "/")
+                    safe = escape_concat_path(seg.resolve())
                     f.write(f"file '{safe}'\n")
 
             concat_out = temp_dir / "concat.mp4"
@@ -564,7 +569,7 @@ class VideoCompose(BaseTool):
             if subtitle_path and Path(subtitle_path).exists():
                 style = inputs.get("subtitle_style", {})
                 ass_style = self._build_subtitle_style(style)
-                sub_escaped = str(Path(subtitle_path).resolve()).replace("\\", "/").replace(":", "\\:")
+                sub_escaped = escape_filter_path(Path(subtitle_path).resolve())
                 vfilters.append(f"subtitles='{sub_escaped}':force_style='{ass_style}'")
 
             cmd = ["ffmpeg", "-y", "-i", str(final_input)]
@@ -1977,7 +1982,7 @@ class VideoCompose(BaseTool):
 
         style = inputs.get("subtitle_style", {})
         ass_style = self._build_subtitle_style(style)
-        sub_escaped = str(subtitle_path.resolve()).replace("\\", "/").replace(":", "\\:")
+        sub_escaped = escape_filter_path(subtitle_path.resolve())
         codec = inputs.get("codec", "libx264")
         crf = inputs.get("crf", 23)
 
@@ -2168,23 +2173,28 @@ class VideoCompose(BaseTool):
 
     @staticmethod
     def _build_subtitle_style(style: dict) -> str:
-        """Build ASS force_style string from style dict."""
+        """Build ASS force_style string from style dict.
+
+        Each value is sanitized so it cannot contain the ASS field delimiters
+        (``'`` / ``,``) and break out of the ``force_style='...'`` token.
+        """
+        s = sanitize_force_style_value
         parts = []
-        parts.append(f"FontName={style.get('font', 'Inter')}")
-        parts.append(f"FontSize={style.get('font_size', 28)}")
+        parts.append(f"FontName={s(style.get('font', 'Inter'))}")
+        parts.append(f"FontSize={s(style.get('font_size', 28))}")
         parts.append(f"Bold={1 if style.get('bold', True) else 0}")
         if style.get("primary_color"):
-            parts.append(f"PrimaryColour={style['primary_color']}")
+            parts.append(f"PrimaryColour={s(style['primary_color'])}")
         if style.get("outline_color"):
-            parts.append(f"OutlineColour={style['outline_color']}")
+            parts.append(f"OutlineColour={s(style['outline_color'])}")
         if style.get("back_color"):
-            parts.append(f"BackColour={style['back_color']}")
-        border_style = style.get("border_style", 1)
+            parts.append(f"BackColour={s(style['back_color'])}")
+        border_style = s(style.get("border_style", 1))
         parts.append(f"BorderStyle={border_style}")
-        parts.append(f"Outline={style.get('outline_width', 2)}")
-        parts.append(f"Shadow={style.get('shadow', 0)}")
-        parts.append(f"MarginV={style.get('margin_v', 40)}")
-        parts.append(f"Alignment={style.get('alignment', 2)}")
+        parts.append(f"Outline={s(style.get('outline_width', 2))}")
+        parts.append(f"Shadow={s(style.get('shadow', 0))}")
+        parts.append(f"MarginV={s(style.get('margin_v', 40))}")
+        parts.append(f"Alignment={s(style.get('alignment', 2))}")
         return ",".join(parts)
 
     @staticmethod
