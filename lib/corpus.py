@@ -140,7 +140,11 @@ class Corpus:
                     data = json.loads(line)
                     rec = ClipRecord(**data)
                     self.records.append(rec)
-                    self._id_to_row[rec.clip_id] = i
+                    # Index by record position, not file-line number: blank
+                    # lines are skipped above but still advance `i`, so using
+                    # `i` would misalign the map with self.records / the .npy
+                    # embedding matrix.
+                    self._id_to_row[rec.clip_id] = len(self.records) - 1
 
         if self.embed_path.is_file():
             self.clip_embeddings = np.load(self.embed_path)
