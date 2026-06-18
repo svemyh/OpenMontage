@@ -26,26 +26,15 @@ def _load_dotenv() -> None:
     This ensures API keys are available before any tool is instantiated,
     even when tools are imported directly without going through the registry.
     Only sets variables that are not already in the environment.
+
+    Delegates to the single shared loader (`lib.env_loader.load_env`, backed by
+    python-dotenv) so every entry point parses `.env` identically. See issue #10:
+    multiple hand-rolled parsers with divergent comment/quote handling made tool
+    availability depend on which loader ran first.
     """
-    env_path = Path(__file__).resolve().parent.parent / ".env"
-    if not env_path.is_file():
-        return
-    with open(env_path, encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key = key.strip()
-            value = value.strip().strip("'\"")
-            # Strip inline comments: VAR=value  # comment
-            # But only if the # is preceded by whitespace (avoid stripping from values like colors)
-            if "  #" in value:
-                value = value[:value.index("  #")].rstrip()
-            elif "\t#" in value:
-                value = value[:value.index("\t#")].rstrip()
-            if key and key not in os.environ:
-                os.environ[key] = value
+    from lib.env_loader import load_env
+
+    load_env()
 
 
 _load_dotenv()
