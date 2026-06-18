@@ -127,7 +127,12 @@ const calculateMetadata: CalculateMetadataFunction<ExplainerProps> = async ({
   if (cuts.length === 0) {
     return { durationInFrames: 30 * 60 };
   }
-  const lastEnd = Math.max(...cuts.map((c) => c.out_seconds || 0));
+  // out_seconds comes from unvalidated JSON: coerce to a number and fall back
+  // to a sane default rather than producing a 1-second or NaN total duration.
+  const lastEnd = Math.max(...cuts.map((c) => Number(c.out_seconds) || 0));
+  if (!isFinite(lastEnd) || lastEnd <= 0) {
+    return { durationInFrames: 30 * 60 };
+  }
   // Add 1 second padding for final fade
   return { durationInFrames: Math.ceil((lastEnd + 1) * 30) };
 };
